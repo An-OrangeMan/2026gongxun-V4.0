@@ -2,15 +2,17 @@
 
 比赛入口为 `rescue_navigation/match.launch.py`。原来用于 RViz 手动给目标的 `bringup.launch.py mode:=navigation` 继续使用原流程。两个入口各自管理底盘串口，一次只运行一个。比赛模式不要另开 GC 的 `rescue.launch.py`、`gc_mcu_bridge`、`gc_chassis_manager` 或 `gc_mission`。
 
+本仓库的海康源码、配置与标定工具位于 [`../GC/`](../GC/README.md)，部署位置为 `/root/GC/`；本目录部署到 `/root/G/rescue_ws/`。本次合入阶段识别、ROI2/ROI3 停靠及 20000 μs 提亮标定代码，尚未在 AX650 上重新构建或实车验收。
+
 ## 开机前
 
 - 使用支持 `0x05` 相对定角、`0x81` 旋转状态和按键比赛启动的 STM32 固件。上电时保持静止等待板载 IMU 校准。KEY1 两轮选择后等待上位机。普通导航模式仍可使用原协议。
 - 当前实车端口按 USB 物理路径配置。末尾 `1.1` 为 STM32，`1.2` 为 JY901P，板载 `/dev/ttyS4` 为雷达。海康工业相机使用 MVS。
 - 在 `config/match.yaml` 校准四个点和 `loaded_bounds`。坐标对应三轮旋转中心。当前点位、视距、带料外形、进退距离和航向增益是实车标定的起点。地图 X 正向朝蓝区，Y 正向朝图右。A 红物资、B 红伤员、C 蓝伤员、D 蓝物资，红方车头朝图上，蓝方朝图下。
 - 调试前确认 N10P 倒装的前方和左右、IMU 逆时针角度增加。固定好车后核对抬杆 0、落杆 1。用实测的前伸长度覆盖挡杆和物料，同时更新裸车 footprint。二维雷达对低矮斜坡和小方块可能没有回波。
-- 海康相机和 GC 的 HSV 颜色识别共用 `/root/GC/config/vision.yaml`，包括相机序列号、曝光时间、五类颜色阈值、取料框 `grasp_roi_px` 和跟踪参数。更换相机位置后需要重新标定。
-- 在 `/root/GC/config/mission.yaml` 实测填写 `pixel_to_deg`。比赛入口检查 `arming` 下的 `hik_camera_verified`、`material_colors_verified`、`camera_geometry_verified`、`mechanism_verified`、`delivery_result_verified`。只在对应环节实测通过后确认。G 使用自己的底盘协议、任务流程和目标点。
-- 当前 GC 的 `gc_vision` 只发布视觉观测和就绪状态。还需要视觉组提供下文的入区反馈，才能完成自动投放。未接入前保持 `delivery_result_verified: false`。
+- 海康相机和 GC 的 HSV 颜色识别共用 `/root/GC/config/vision.yaml`，包括相机序列号、曝光、软件提亮、五类颜色阈值、取料 ROI1、入口对准 ROI2、后端紫边停车 ROI3 和跟踪参数。当前请求曝光为 **20000 μs**；先在标定工具调 Gamma/软件增益至画面清楚，再重新标定五类 HSV。预览、取样和正式识别使用同一亮度查表；旧 40000 μs 阈值仅保留供重标。
+- 在 `/root/GC/config/mission.yaml` 实测填写 `pixel_to_deg`。比赛入口检查 `arming` 下的 `hik_camera_verified`、`material_colors_verified`、`camera_geometry_verified`、`mechanism_verified`、`docking_geometry_verified`、`navigation_goals_verified`。只在对应环节实测通过后确认，不能因文件已有 ROI 就全部置为真。G 使用自己的底盘协议、任务流程和四入口目标点。
+- `gc_vision` 发布原始观测，由 G 内的 `DockingController` 根据 ROI2/ROI3 闭环停靠。本版不再等待 `/gc/vision/entry` 的 `inside` 或额外外部送达结果；首件 A 放料后的绿色核查仍保留。
 
 ## 安全区边界
 
@@ -22,7 +24,7 @@
 
 ## 编译和隔离测试
 
-本板 GC 已修正 Python 包目录和视觉节点退出时重复关闭 ROS 的问题。桌面工程及更新包中的 `GC-ros2.patch` 留作与视觉组同步的差异记录，当前板端无需重复应用。切换热点或 IP 后，如果预览有画面但 ROS 收不到 `/hik/image_raw`，先退出旧预览，再从新的 ROS 环境启动相机。
+先按 [GC 视觉操作流程](../GC/docs/运行操作流程.md) 同步并构建视觉模块；需要相机 MVS SDK 和匹配架构的 ROS 环境。下方是已具备依赖时的 G 增量构建与隔离测试命令，不是本次板端测试通过记录。切换热点或 IP 后，如果预览有画面但 ROS 收不到 `/hik/image_raw`，先退出旧预览，再从新的 ROS 环境启动相机。
 
 ```bash
 source /opt/ros/humble/setup.bash
@@ -38,7 +40,7 @@ source /root/GC/ros2_ws/install/local_setup.bash
 ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=119 python3 -B -m unittest discover -s src/rescue_navigation/test -v
 ```
 
-测试将串口替换为本机套接字，使用 GC 动作客户端和底盘动作服务，模拟 STM32 心跳、Nav2 结果、物料框和入区确认。故障用例会打印 `STM32_TURN_ERROR` 和取消日志，最终看 unittest 的测试结果。此命令不启动雷达、相机或实车。只在已经构建过 YALIO 及 car_description 的板上使用上述增量构建。新工作区按 README 先构建依赖。
+测试将串口替换为本机套接字，使用 GC 动作客户端和底盘动作服务，模拟 STM32 心跳、Nav2 结果、物料框、停靠几何和新停车反馈。故障用例会打印 `STM32_TURN_ERROR` 和取消日志，最终看 unittest 的测试结果。此命令不启动雷达、相机或实车。只在已经构建过 YALIO 及 car_description 的板上使用上述增量构建。新工作区按 README 先构建依赖。
 
 ## 启动
 
@@ -65,20 +67,27 @@ ros2 launch rescue_navigation match.launch.py
 | 阶段 | 运动来源 | 进入下一阶段的条件 |
 |---|---|---|
 | WAIT、READY | 停车 | 同一组选区收到 0x84 |
-| LOWER、OBSERVE | 仅开局落杆并使用 Nav2 导航到观察点 | 导航成功且车轮停下 |
+| START_CLOSE、OBSERVE | 仅开局落杆并使用 Nav2 导航到观察点 | 指令反馈、导航成功且车轮停下 |
 | PICKUP | GC 按颜色选料、跟踪和对准，抬杆接近目标 | 停稳后复核目标在取料框内，落杆指令完成 |
 | PICKUP_STOP、RESTORE | 停稳后根据 JY901P 算出回到开局朝向的相对转角，交给 STM32 闭环执行 | 收到定角完成和停稳反馈，复核航向后交给导航 |
 | CARRY | Nav2 规划路径，三轮横移和 JY901P 航向闭环 | 到达物资或伤员入口前并停车 |
-| ENTRY | 视觉给出局部平移，IMU 继续保持朝向 | 视觉确认当前目标完全入区 |
-| DROP_STOP、LIFT | 停车后抬杆 | STM32 回报抬杆指令完成 |
-| FIRST_GREEN_CHECK | 首次绿色任务停车复核，使用抬杆后的海康图像 | GC 确认绿色物料在紫色区域内，或超时后保留绿色任务 |
+| DOCK_ALIGN、DOCK_STOP | 仅横移，将所选半区入口中点移入 ROI2，然后停车 | 中点稳定且取得停车命令后的新图像与真实停稳反馈 |
+| DOCK_FORWARD、DOCK_STOP | 沿对齐方向直行，跟踪后端横向紫边 | 后紫边进入 ROI3 即先停车，再等待独立稳定帧与新停稳反馈 |
+| DROP_STOP、RELEASE | 保持停车后抬杆/开爪 | 收到本次开爪请求之后的新端点反馈；非首件转入后退 |
+| FIRST_GREEN_CHECK | 首次绿色任务停车复核，使用开爪完成后的新模式海康图像 | 连续独立帧确认绿色物料在紫框内；超时则本趟未确认，下趟仍 A |
 | REVERSE | 保持原航向，里程计测距后退 | 停稳后直接进入下一趟 PICKUP，由 GC 旋转找料，跳过开局观察点 |
+
+`DOCK_HOLD` 表示停靠观测/反馈失效或超时，输出停车并保留具体原因，不继续开爪。前进距离还受 `entry_max_travel` 的里程计守卫约束；横移不消耗这段前进距离预算。
 
 `/mission/cmd_vel` 是比赛模式下唯一接到底盘的速度话题。`/cmd_vel_nav` 为 Nav2 平滑前的内部话题。转运使用 `ComputePathToPose` 周期重规划，独立做全向路径跟踪，平移向量合成限幅 0.50 m/s。定位、雷达、IMU 或可靠的视觉输入丢失会停车。杆的反馈仅表示 PWM 目标角度已写完。任务时间上限 180 秒。
 
 ## 视觉组通信接口
 
 海康节点向 `gc_vision` 提供图像。后者发布 `/gc/vision/observations`（std_msgs/String 内的 JSON）和 `/gc/vision/ready`（std_msgs/Bool）。`rescue_match` 内的 `gc_link.py` 直接使用原 `Frame`、`Tracker` 和 `MissionController` 的视觉步骤，每帧处理一次。旋转搜索和连续平移走速度话题。短距离后退由上位机根据里程计测量。
+
+G 在 `/mission/context` 发布当前 `phase`；视觉默认 `perception_mode=auto`，按阶段选择检测。PICKUP 只检测绿/黑三角/橙/蓝物料，DOCK_* 与 DROP_STOP 只检测紫边/黑细分隔线，FIRST_GREEN_CHECK 只检测绿块/紫框，其余等待及导航阶段 idle。上下文缺失、非法或超过 1 秒时进入 idle。无 G 的独立检测预览须显式传 `-p perception_mode:=materials` 或 `docking`。
+
+观测带 `perception_mode`、`frame_id` 和源图年龄折算的单调时间 `at`。G 切阶段后等待对应模式、采集时间晚于切换时刻的新帧，等待期间保持零速；同一模式内部阶段切换不重复清空交接门。超过 1 秒仍未得到匹配模式则停止任务，图像失效、硬件故障和比赛总时限继续执行原有停止规则。SDK 和 ROS 图像链路只保留最新帧，动作回执与导航事件仍按原事务处理。
 
 ### 定角和杆动作回执
 
@@ -87,21 +96,24 @@ ros2 launch rescue_navigation match.launch.py
 | GC 请求 | STM32 串口 | 何时返回成功 |
 |---|---|---|
 | `ROTATE_MDEG=33`，相对角度，单位千分之一度 | `0x05`，有符号小端，单位十分之一度。顺时针 5° 对应 -5000 转为 -50 | 本次先见 `0x81` 的 flags 位 `0x10`，随后见 `0x20` 且 feedback 的 `0x01` 已置位 |
+
+STM32 串口帧的编码分辨率是 **0.1°**，但当前固件仅接受 `abs(angle) >= 10` 个 0.1° 单位，即 **最小 1°**。ROS `ROTATE_MDEG` 使用毫度，所以 `chassis_serial.py` 接收范围为 ±1000～±360000 毫度，再量化到 STM32 的 0.1° 字段。比如 0.1° 可编码，但当前固件不会执行，会导致动作等待超时；视觉纠偏配置最小值保持 1°。改动需同时核对并更新 STM32 `navigation.c` 的下限和上位机动作门槛。
 | `GRIP=3`，抬杆 0、落杆 1 | `0x03` | feedback 对应位为 `0x02` 或 `0x04`，表示舵机 PWM 指令已写完。物料是否抓牢或入区仍由视觉判断 |
 
 转动中不向串口发送速度帧，零速帧也会取消下位机定角。回报错误位 `0x40`、中断或取消时向客户端返回失败。旧的完成位、仅收到请求、仅车轮停稳都不会触发下一步。上位机通过 `/mission/context` 的 `action`、`action_status`、`action_error` 显示最近一次动作及结果。需要逐帧核对时查看 `/chassis/feedback`，高字节是 flags，低字节是 feedback。
 
-### 视觉推料接口
+### ROI 停靠和任务接口
 
-投放时读取 `/mission/context`（std_msgs/String 内的 JSON）。当 `phase` 是 `ENTRY`，取当次 `trip` 和 `slot`。通过 `/gc/vision/entry`（std_msgs/String）回传下列结构，或放进原 observations 的 `entry` 字段。两种方式选一种即可。
+| 接口 | 内容和用途 |
+|---|---|
+| `/gc/vision/observations` | `std_msgs/String` JSON；物料框、紫框、分隔线/紫边/左右入口中点等原始测量，按 `perception_mode` 只提供当阶段需要的内容 |
+| `/gc/navigation/cargo_task` | G 取料完成后发布 `task_id/mode/destination/side/slot/team/start_zone`，将当次货物与导航目标绑定 |
+| `/gc/navigation/entry_arrived` | G 真实到达入口前且停车后发布一次任务绑定事件；随后开始 ROI2/ROI3 停靠，不表示本趟已经放料完成 |
+| `/mission/context` | 当前任务、阶段、等待原因、`task_id`、`first_green_verified`、`placement_confirmed` 及停靠状态，供视觉切模式与只读诊断 |
 
-```json
-{"trip":1,"slot":"A","vx":0.0,"vy":0.0,"inside":false}
-```
+`docking` 观测包含 `left_midpoint/right_midpoint/purple_edges/divider`。入口中点由外侧紫边与内部黑色细分隔线计算；A/B 用左半区中点，C 用右半区中点。黑分隔线不按黑三角物料分类，也不允许使用外紫框中心代替所选半区中点。后紫边与前紫边必须可区分，失去已关联的后紫边就停车。
 
-- `vx` 为向前、`vy` 为向左，单位 m/s。建议至少 10 Hz。只在当前趟次、入口都吻合时采纳，合成限速 0.08 m/s。超过 0.2 秒没有更新则停车，超过 2 秒结束本次任务。
-- `inside` 为布尔量，只有完整进入正确半区才为 true。空载、丢框或碰到斜坡均不能代替这个判断。当前视觉组仍需提供此判定。完成信号缺失会停车。
-- GC 的取料模式 A 代表首趟绿色物资，B 表示后续物资，C 表示伤员。它与入口编号 `slot` 分开。首趟绿色物资复核要求连续新帧中已确认的 `ordinary` 中心落在 `purple_regions` 内。超过 `first_green_check_timeout_s` 仍未确认则后退，下趟继续绿色任务。只有确认后 `/mission/context` 的 `first_done` 才会变为 true。
+ROI3 停稳并开爪完成后，本趟按当前流程结束，不等待旧 `/gc/vision/entry` 或雷达外部送达确认。首件 A 另要求 `ordinary` 目标经跟踪确认、中心位于 `purple_regions` 内且连续新帧稳定；核查只消费开爪完成后、`verify_first_green` 模式的新图。超过 `first_green_check_timeout_s`（当前 1.5 秒）未确认则后退，下趟继续 A；确认且后退完成后 `first_green_verified` 才变为真。取料 A/B/C 与安全区入口编号 `slot` A/B/C/D 是两套含义。
 
 ## 单独测试相对转角
 

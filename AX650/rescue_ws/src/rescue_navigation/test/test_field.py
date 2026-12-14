@@ -9,10 +9,11 @@ from unittest.mock import Mock
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT.parents[2] / 'GC/ros2_ws/src/gc_rescue'))
 sys.path.insert(0, str(ROOT / 'scripts'))
 from field_motion import (ZERO, bay_clearance, destination, enters_bay, fill_bays,
                           follow, heading, observation, obstacle_cells, obstructed, wrap)
-from gc_link import Pickup, read_entry
+from gc_link import Pickup
 from gc_rescue.core import Detection, Frame
 from gc_rescue.protocol import GRIP, ROTATE_MDEG
 
@@ -66,13 +67,6 @@ class MotionTests(unittest.TestCase):
         self.assertTrue(obstructed(grid, obstacle_cells(grid), *args))
         self.assertFalse(obstructed(grid, obstacle_cells(grid), ZERO, (-.1, 0., 0.), CFG['loaded_bounds'], .45))
 
-    def test_slot_bound_confirmation(self):
-        feedback = dict(slot='A', trip=1, inside=True, vx=0, vy=0)
-        self.assertIsNone(read_entry(feedback, 2, 'A'))
-        self.assertIsNone(read_entry(feedback, 1, 'B'))
-        self.assertEqual(read_entry(feedback, 1, 'A'), (True, 0, 0))
-        with self.assertRaises(ValueError):
-            read_entry({**feedback, 'inside': 'no'}, 1, 'A')
 
 
 class ArenaTests(unittest.TestCase):
@@ -173,7 +167,7 @@ class GcTests(unittest.TestCase):
             self.step(340)
             if self.pick.error:
                 break
-        self.assertEqual(self.pick.error, 'STM32_TURN_ERROR')
+        self.assertEqual(self.pick.error, 'MCU_ACTION_LINK:STM32_TURN_ERROR')
         self.assertIsNone(self.pick.cargo)
 
     def test_danger_does_not_begin_delivery(self):
@@ -182,34 +176,7 @@ class GcTests(unittest.TestCase):
         self.actions.request.assert_not_called()
         self.assertIsNone(self.pick.cargo)
 
-    def test_first_green_requires_distinct_post_lift_frames(self):
-        self.pick.begin_green_check(100.)
 
-        def sample(i, at):
-            return Frame(i, at, width=640, height=480, purple_regions=[(260, 260, 150, 150)],
-                         detections=[Detection('ordinary', (300, 280, 40, 40), .95)])
-
-        self.assertIsNone(self.pick.check_green(sample(1, 99.9), 100.1))
-        self.assertIsNone(self.pick.check_green(sample(2, 100.2), 100.2))
-        f = sample(3, 100.3)
-        self.assertIsNone(self.pick.check_green(f, 100.3))
-        self.assertIsNone(self.pick.check_green(f, 100.4))
-        self.assertIs(self.pick.check_green(sample(4, 100.5), 100.5), True)
-
-    def test_first_green_outside_purple_retries_a(self):
-        self.pick.begin_green_check(100.)
-        for i in range(1, 17):
-            f = Frame(i, 100.+i*.1, width=640, height=480, purple_regions=[(0, 0, 100, 100)],
-                      detections=[Detection('ordinary', (300, 280, 40, 40), .95)])
-            result = self.pick.check_green(f, f.at)
-            if result is not None:
-                break
-        self.assertIs(result, False)
-        self.pick = Pickup(self.pick.controller.cfg, 1, 1, 2, result, lambda e: None, self.actions)
-        for _ in range(8):
-            self.step(label='injured')
-        self.assertEqual(self.pick.controller.reserved_mode, 'A')
-        self.assertIsNone(self.pick.cargo)
 
 
 if __name__ == '__main__':

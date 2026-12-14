@@ -1,35 +1,50 @@
-"""I/O adapter for the GC pickup controller. GC remains the owner of visual decisions."""
+"""Single-HIK pickup adapter for G's one chassis/IMU owner.
+
+Material selection and image decisions stay in the current gc_rescue controller.
+This adapter ends at the stopped pickup handover; G owns delivery and its result.
+"""
 import math
-from gc_rescue.chassis import VISION
+
+from gc_rescue.chassis import STOP, VISION
 from gc_rescue.core import Tracker
 from gc_rescue.mission import MissionController
-from gc_rescue.protocol import ROTATE_MDEG
+from gc_rescue.protocol import GRIP, ROTATE_MDEG
 from field_motion import ZERO, clip, wrap
 
 
 class Motion:
-    """Match turns use the MCU action. Odometry measures short linear moves."""
-    status = ''
-    active = False
+    """Report host-measured IMU/odometry completion, never a fabricated MCU DONE."""
+
+    # The existing vision_right90 utility customizes these host-measured limits.
     angle_tolerance = math.radians(.35)
     timeout_s = 6.0
 
     def __init__(self, actions=None):
         self.actions = actions
+        self.status = ''
+        self.active = False
+        self.sequence = 0
 
     def request(self, kind, value, task_id):
+        if self.active:
+            raise RuntimeError('Measured motion already active')
+        if kind not in ('ROTATE_DEG', 'DRIVE_DISTANCE_M') or not math.isfinite(value):
+            raise ValueError('Unsupported measured motion')
         self.kind = kind
         if kind == 'ROTATE_DEG' and self.actions is not None:
-            self.token = self.actions.request(ROTATE_MDEG, round(value * 1000), self.now)
+            self.token = self.actions.request(ROTATE_MDEG, round(value*1000), self.now)
             self.active, self.status = True, 'ACTIVE'
             return self.token
         self.value = math.radians(value) if kind == 'ROTATE_DEG' else value
         self.start = self.pose
         self.started = self.now
         self.active, self.status = True, 'ACTIVE'
-        return task_id
+        self.sequence += 1
+        return self.sequence
 
     def step(self, stopped):
+        if not self.active:
+            return ZERO
         if self.kind == 'ROTATE_DEG' and self.actions is not None:
             self.status = self.actions.status(self.token)
             self.active = self.status != 'DONE' and not self.status.startswith('FAILED')
@@ -55,87 +70,131 @@ class Motion:
 
 
 class Pickup:
-    """Connect the GC vision steps to G's motion and gripper commands."""
-    def __init__(self, cfg, team, zone, trip, first_done, log, actions):
+    """Adapt current GC pickup to G; no OpenMV, HEAD or inner-claw ROI."""
+
+    def __init__(self, cfg, team, zone, trip, first_done, log, actions=None):
+        if team not in (1, 2) or type(first_done) is not bool:
+            raise ValueError('Pickup needs the selected team and verified first_done')
         self.mode = VISION
+        self.stopped = False
         self.cmd = ZERO
+        self.grip = None
+        self.error = ''
+        self.cargo = None
+        self.cargo_task = None
+        self.action_sequence = 0
+        self.action_value = None
+        self.last_tracked_frame_id = -1
         self.motion = Motion(actions)
         tracking = cfg.get('tracking', {})
-        self.tracker = Tracker(confirm_frames=cfg['confirm_frames'],
-                               gate_px=tracking.get('gate_px', 55),
-                               smoothing_alpha=tracking.get('smoothing_alpha', .45))
-        # GC reads this namespace on pickup completion. Navigation owns all four poses.
-        self.controller = MissionController({**cfg, 'navigation': {}}, actions, self,
+        self.tracker = Tracker(
+            confirm_frames=cfg['confirm_frames'],
+            gate_px=tracking.get('gate_px', 55),
+            smoothing_alpha=tracking.get('smoothing_alpha', 0.45))
+        self.controller = MissionController({**cfg, 'navigation': {}}, actions or self, self,
                                             self.motion, None, log=log)
         c = self.controller
-        c.tracker = self.tracker
         c.on_match_data('red' if team == 1 else 'blue', zone, start=True)
         c.task_id = trip
         c.first_done = first_done
         c._transition('00', 'SEARCH', 0)
-        self.error = ''
-        self.cargo = None
 
     def command(self, source, twist, now):
-        # GC _scan uses positive for 'right'. ROS and STM32 use positive CCW.
-        self.cmd = twist.linear_x, twist.linear_y, -twist.angular_z
+        command = twist.linear_x, twist.linear_y, twist.angular_z
+        if source != VISION or not all(math.isfinite(v) for v in command):
+            raise ValueError('Invalid pickup velocity')
+        self.cmd = command if self.mode == VISION else ZERO
 
     def request_mode(self, mode, now, **unused):
         self.cmd = ZERO
-        return True, 'STOPPING'
+        if mode not in (STOP, VISION):
+            return False, 'Delivery is owned by G'
+        return True, 'WAITING_FOR_STOPPED_FEEDBACK'
+
+    def request(self, command, value, now):
+        if command != GRIP or value not in (0, 1):
+            raise ValueError('Only gripper open/close is available')
+        if not self.stopped:
+            raise RuntimeError('Gripper request before stopped feedback')
+        self.cmd = ZERO
+        self.action_sequence += 1
+        self.action_value = self.grip = value
+        self.sent = now
+        return self.action_sequence
+
+    def status(self, token):
+        if token != self.action_sequence:
+            return 'FAILED_STALE_GRIP_TOKEN'
+        # These legacy bits report the commanded servo endpoint. They do not
+        # prove object capture and are not an ACK/DONE transaction protocol.
+        if self.feedback & (2 << self.action_value) and self.now - self.sent >= 0.10:
+            self.grip = None
+            return 'DONE'
+        if self.now - self.sent > 2:
+            self.grip = None
+            return 'FAILED_SERVO_TIMEOUT'
+        return 'ACTIVE'
+
+    def _service_motion(self, now):
+        """Continue STOP-owned motion without the vision-mode gate rejecting it."""
+        c = self.controller
+        kind, value = c.motion_signature
+        if c._request_motion(kind, value, now):
+            if c.phase in ('ALIGN', 'ALIGN_RECHECK'):
+                c._transition('01', 'ALIGN_RECHECK', now, 'ALIGN_TURN_COMPLETE')
+            elif c.phase == 'OBSTACLE_BACK':
+                c._transition(c.state, 'OBSTACLE_TURN', now)
+            elif c.phase == 'OBSTACLE_TURN':
+                c._transition('00', 'SEARCH', now, 'OBSTACLE_CLEARED')
+            else:
+                c._hold(now, 'UNEXPECTED_MEASURED_MOTION_PHASE')
 
     def step(self, frame, now, odom, yaw, feedback):
         c = self.controller
-        c.now = self.motion.now = now
+        self.now = c.now = self.motion.now = now
         self.motion.pose = odom[0], odom[1], yaw, odom[2]
-        self.stopped = bool(feedback & 1)
-        if c.mode_request and self.stopped:
+        self.feedback, self.stopped = feedback, bool(feedback & 1)
+        if c.mode_request is not None and self.stopped:
             c.on_mode_result(c.mode_request, True, True)
-        # One sample goes through GC's freshness gate exactly once.
-        if c._fresh_frame(frame, now):
+
+        valid = (frame is not None and frame.quality == 'OK'
+                 and 0 <= now-frame.at <= c.cfg['frame_timeout_s'])
+        new_frame = valid and frame.frame_id > c.last_frame_id
+        if valid and frame.frame_id > self.last_tracked_frame_id:
             self.tracker.update(frame)
-            if c.search_started_at == 0:
-                c.search_started_at = now
-            if c.phase.startswith('OBSTACLE_'):
-                c._obstacle_recovery(now)
-            elif c._obstacle(frame) and c.phase != 'CLOSE':
-                c._begin_obstacle_recovery(now)
-            else:
-                c._vision_step(frame, now)
-        if c.phase == 'TO_NAV_STOP':
-            self.cargo = c.task['mode']
-            return ZERO
+            self.last_tracked_frame_id = frame.frame_id
+
+        if not valid:
+            c._hold(now, 'PERCEPTION_LOST_OR_INVALID')
+        elif c.phase in ('SAFE_HOLD', 'FAULT_HOLD'):
+            c.tick(frame, now)
+        elif c.phase == 'TO_NAV_STOP':
+            # Never enter GC's navigation states: G owns the entire transfer.
+            self.cmd = ZERO
+            if self.stopped:
+                self.cargo = c.task['mode']
+                self.cargo_task = dict(c.task)
+        elif c.motion_signature is not None:
+            if new_frame:
+                c._fresh_frame(frame, now)
+            self._service_motion(now)
+        elif not new_frame and c.phase in ('OPEN_FOR_APPROACH', 'CLOSE'):
+            # Action feedback is serviced even between camera frames. These
+            # phases use no new visual evidence; ROI recheck still requires a
+            # later unique frame in the ordinary controller tick.
+            c._vision_step(frame, now)
+        else:
+            c.tick(frame, now)
+
         if c.phase in ('SAFE_HOLD', 'FAULT_HOLD'):
-            self.error = self.motion.actions.error or c.reason or 'GC pickup stopped'
+            self.error = c.reason or 'Pickup controller held'
+            self.cmd = ZERO
+            self.motion.active = False
+            self.grip = None
+            return ZERO
+        if self.cargo is not None or c.phase == 'TO_NAV_STOP':
+            self.cmd = ZERO
             return ZERO
         if self.motion.active:
             return self.motion.step(self.stopped)
         return self.cmd if self.mode == VISION else ZERO
-
-    def begin_green_check(self, now):
-        # G has confirmed entry and lift. GC evaluates only post-lift observations.
-        c = self.controller
-        self.tracker.clear()
-        c.frame = None
-        c._transition('03', 'FIRST_GREEN_CHECK', now)
-
-    def check_green(self, frame, now):
-        c = self.controller
-        if frame.at > c._last_transition_at and c._fresh_frame(frame, now):
-            self.tracker.update(frame)
-        c._navigation_step(now)
-        if c.phase == 'RETURN_MODE':
-            return c.placement_confirmed
-        return None
-
-
-def read_entry(data, trip, slot):
-    """The vision owner supplies a complete atomic, task-bound entrance observation."""
-    if data.get('trip') != trip or data.get('slot') != slot:
-        return None
-    inside = data.get('inside')
-    vx, vy = data.get('vx'), data.get('vy')
-    if type(inside) is not bool or not all(type(v) in (int, float) and math.isfinite(v)
-                                           for v in (vx, vy)):
-        raise ValueError('entry requires inside, vx and vy')
-    return inside, vx, vy

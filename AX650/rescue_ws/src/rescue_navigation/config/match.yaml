@@ -21,3 +21,5 @@ rescue_match:
     entry_max_travel: 0.20   # m, additionally clipped by the actual bay lip
     reverse_distance: 0.22
     match_seconds: 180.0
+    # s; wait for new confirmed green-in-purple frames after the open feedback.
+    first_green_check_timeout_s: 1.5

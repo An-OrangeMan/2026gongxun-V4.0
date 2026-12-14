@@ -69,7 +69,7 @@ class MatchActions:
         if self.busy or self.node.phase != 2 or not self.node.selection:
             return GoalResponse.REJECT
         if req.command == self.action.Goal.ROTATE_MDEG and 1000 <= abs(req.value) <= 360000:
-            # GC uses millidegrees, STM32 uses signed tenths of a degree.
+            # ROS carries millidegrees, but the deployed firmware rejects angles below 0.1-degree units x10 (1 degree).
             self.angle = round(req.value / 100)
             self.frame = encode_frame(CMD_TURN, struct.pack('<h', self.angle))
         elif req.command == self.action.Goal.GRIP and req.value in (0, 1):

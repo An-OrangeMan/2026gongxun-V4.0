@@ -1,0 +1,5 @@
+repositories:
+  yalio_ros2:
+    type: git
+    url: https://github.com/Myzhar/yalio-ros2.git
+    version: a5962a17e661cd99d5af93dd2842020687832e24

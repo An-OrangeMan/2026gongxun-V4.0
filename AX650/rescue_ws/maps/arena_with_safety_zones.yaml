@@ -1,0 +1,8 @@
+# Static map with both 20 mm high safety-zone rails projected to the ground.
+image: arena_with_safety_zones.pgm
+mode: trinary
+resolution: 0.010
+origin: [-1.70, -1.70, 0.0]
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196

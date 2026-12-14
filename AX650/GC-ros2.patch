@@ -1,0 +1,30 @@
+--- a/ros2_ws/src/gc_rescue/setup.py
++++ b/ros2_ws/src/gc_rescue/setup.py
+@@ -6,7 +6,6 @@
+     name=package_name,
+     version="0.2.0",
+     packages=[package_name],
+-    package_dir={package_name: "."},
+     data_files=[
+         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
+         ("share/" + package_name, ["package.xml"]),
+--- a/ros2_ws/src/gc_robot_control/gc_robot_control/vision_node.py
++++ b/ros2_ws/src/gc_robot_control/gc_robot_control/vision_node.py
+@@ -8,6 +8,7 @@
+ import numpy as np
+ import rclpy
+ import yaml
++from rclpy.executors import ExternalShutdownException
+ from rclpy.node import Node
+ from rclpy.qos import qos_profile_sensor_data
+ from sensor_msgs.msg import Image
+@@ -179,6 +180,8 @@
+     node = MaterialVision()
+     try:
+         rclpy.spin(node)
++    except (KeyboardInterrupt, ExternalShutdownException):
++        pass
+     finally:
+         node.destroy_node()
+-        rclpy.shutdown()
++        rclpy.try_shutdown()

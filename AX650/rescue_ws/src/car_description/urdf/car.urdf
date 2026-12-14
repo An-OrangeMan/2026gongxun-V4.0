@@ -1,0 +1,53 @@
+<?xml version="1.0"?>
+<!--
+  三轮全向小车（整车固定，无活动关节）
+  坐标约定：X 朝车头 / Y 朝左 / Z 朝上（REP-103）
+
+  base_link 原点：底盘在地面的投影中心（SolidWorks 里的 CS_BASE）
+  laser 原点：雷达旋转轴与扫描光平面的交点（CS_LIDAR）
+
+  注意：导出 STL 时用的那个「X 前 / Z 上」坐标系只提供了旋转，它的原点仍然在
+  模型原点上，而车体离模型原点约 0.9 m，所以 STL 里 CS_BASE 位于
+  (130.3, 885.6, 15.9) mm。下面的 <origin> 把网格反方向平移，
+  让 CS_BASE 与 base_link 原点重合。
+  如果以后把「输出坐标系」的原点也挪到车体上重新导出 STL，
+  这一行 origin 要改回 "0 0 0"。
+-->
+<robot name="robot_car">
+
+  <!-- ============ 车体：所有零件作为一个刚体 ============ -->
+  <link name="base_link">
+    <visual>
+      <origin xyz="-0.1303 -0.8856 -0.0159" rpy="0 0 0"/>
+      <geometry>
+        <!-- SolidWorks 以 mm 导出，scale 换算为 m -->
+        <mesh filename="package://car_description/meshes/base_link.STL"
+              scale="0.001 0.001 0.001"/>
+      </geometry>
+      <material name="sw_green">
+        <color rgba="0.35 0.55 0.35 1.0"/>
+      </material>
+    </visual>
+  </link>
+
+  <!-- ============ 2D 雷达：只提供坐标系，几何已包含在 base_link.STL 里 ============ -->
+  <link name="laser"/>
+
+  <!-- 雷达安装位姿：相对 base_link，单位 m，rpy 为弧度 -->
+  <!-- N10P 倒装，高度 90 mm。用车尾贴墙标定，车头对应 laser 原始角 +63.67°。 -->
+  <joint name="laser_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="laser"/>
+    <origin xyz="0 0 0.09" rpy="3.141592654 0 1.111251135"/>
+  </joint>
+
+  <!-- JY901P 位于顶部圆盘中央，盘面离地约 121 mm。 -->
+  <!-- 待装车，按 IMU 平放、X 朝车头、Z 朝上建模。固定转角按装车后的实际方向复核。 -->
+  <link name="imu_link"/>
+  <joint name="imu_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="imu_link"/>
+    <origin xyz="0 0 0.121" rpy="0 0 0"/>
+  </joint>
+
+</robot>

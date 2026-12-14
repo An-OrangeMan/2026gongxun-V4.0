@@ -1,0 +1,8 @@
+# 3 m square with a one-cell perimeter at x/y = +/-1.50 m.
+image: arena_wall_only.pgm
+mode: trinary
+resolution: 0.025
+origin: [-1.7125, -1.7125, 0.0]
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196

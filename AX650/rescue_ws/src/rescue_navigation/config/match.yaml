@@ -1,0 +1,23 @@
+rescue_match:
+  ros__parameters:
+    # 3 m arena. XY in map (m). Points are for base_link, outside the ramp.
+    # Initial estimates only. Remeasure with rod and cargo after reassembly.
+    point_A: [-0.80, -0.155]  # red supplies
+    point_B: [-0.80,  0.155]  # red injured
+    point_C: [ 0.80, -0.155]  # blue injured
+    point_D: [ 0.80,  0.155]  # blue supplies
+    observation_radius: 0.65
+    loaded_bounds: [0.25, 0.13, 0.13]  # forward, rearward and half-width, m
+    max_speed: 0.50
+    max_wz: 0.50
+    yaw_kp: 2.0
+    yaw_tolerance: 0.035
+    yaw_gate: 0.12
+    point_tolerance: 0.04
+    lookahead: 0.16
+    acceleration: 0.45
+    entry_speed: 0.08
+    bay_margin: 0.02          # m, clearance beyond the chassis footprint
+    entry_max_travel: 0.20   # m, additionally clipped by the actual bay lip
+    reverse_distance: 0.22
+    match_seconds: 180.0

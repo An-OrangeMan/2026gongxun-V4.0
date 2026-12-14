@@ -1,0 +1,28 @@
+cmake_minimum_required(VERSION 3.8)
+project(rescue_navigation)
+
+find_package(ament_cmake REQUIRED)
+find_package(Eigen3 REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(sensor_msgs REQUIRED)
+find_package(tf2 REQUIRED)
+find_package(tf2_eigen REQUIRED)
+find_package(tf2_ros REQUIRED)
+find_package(yalio_lib REQUIRED)
+
+add_executable(laser_odometry src/laser_odometry.cpp)
+target_compile_features(laser_odometry PRIVATE cxx_std_17)
+ament_target_dependencies(laser_odometry
+  geometry_msgs nav_msgs rclcpp sensor_msgs tf2 tf2_eigen tf2_ros yalio_lib)
+target_link_libraries(laser_odometry Eigen3::Eigen)
+
+install(TARGETS laser_odometry DESTINATION lib/${PROJECT_NAME})
+install(PROGRAMS scripts/jy901p_imu.py DESTINATION lib/${PROJECT_NAME} RENAME jy901p_imu)
+install(PROGRAMS scripts/chassis_serial.py DESTINATION lib/${PROJECT_NAME} RENAME chassis_serial)
+install(PROGRAMS scripts/rescue_match.py DESTINATION lib/${PROJECT_NAME} RENAME rescue_match)
+install(PROGRAMS scripts/arena_map.py DESTINATION lib/${PROJECT_NAME} RENAME arena_map)
+install(FILES scripts/field_motion.py scripts/gc_link.py DESTINATION lib/${PROJECT_NAME})
+install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
+ament_package()

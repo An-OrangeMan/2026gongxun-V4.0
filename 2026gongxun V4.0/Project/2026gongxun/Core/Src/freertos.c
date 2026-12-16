@@ -28,6 +28,7 @@
 #include "remote_control.h"
 #include "control.h"
 #include "UI.h"
+#include "bsp_battery.h"
 
 /* USER CODE END Includes */
 
@@ -135,6 +136,7 @@ void MX_FREERTOS_Init(void) {
 void StartDefaultTask(void const * argument)
 {
   /* USER CODE BEGIN StartDefaultTask */
+  Battery_Init();
   /* Infinite loop */
   for(;;)
   {
@@ -142,6 +144,7 @@ void StartDefaultTask(void const * argument)
     remote_control_update();
 #endif
     Speed_Control_Loop();
+    Battery_Handle();
     UI_Handle();          /* 内部 10ms 节流，只有按键时才刷屏 */
     osDelay(1);
   }

@@ -7,9 +7,6 @@
 
 
 #define USE_SERVO_J1
-#define USE_SERVO_J2
-#define USE_SERVO_J3
-#define USE_SERVO_J4
 
 
 #define SERVO_1_HIGH()  HAL_GPIO_WritePin(GPIOC, GPIO_PIN_0, GPIO_PIN_SET)

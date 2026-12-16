@@ -4,7 +4,7 @@
 uint16_t g_pwm_pulse = 0;
 
 uint8_t g_pwm_angle[MAX_PWM_SERVO] = {90, 90, 90, 90};
-uint16_t g_angle_num[MAX_PWM_SERVO] = {149, 149, 149, 149};
+volatile uint16_t g_angle_num[MAX_PWM_SERVO] = {149, 149, 149, 149};
 
 // 角度转化为脉冲数, angle= [0, 180]
 // The Angle is converted to the number of pulses, angle= [0, 180]
@@ -18,10 +18,13 @@ static uint16_t PwmServo_Angle_To_Pulse(uint8_t angle)
 // PWM steering gear control, in the timer call, analog output PWM signal
 void PwmServo_Handle(void)
 {
+	static uint16_t s1_width;
+	if (g_pwm_pulse == 0)
+		s1_width = g_angle_num[0];
 	g_pwm_pulse++;
 
 #ifdef USE_SERVO_J1
-	if (g_pwm_pulse <= g_angle_num[0])
+	if (g_pwm_pulse <= s1_width)
 		SERVO_1_HIGH();
 	else
 		SERVO_1_LOW();

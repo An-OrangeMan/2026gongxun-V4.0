@@ -5,46 +5,32 @@
 #include "cmsis_os.h"
 
 
-volatile uint8_t servo_target[SERVO_NUM] = {90, 90};   
-volatile uint8_t servo_now[SERVO_NUM]    = {90, 90};   
+volatile uint8_t servo_target[SERVO_NUM] = {GRIPPER_OPEN_ANGLE};
+volatile uint8_t servo_now[SERVO_NUM] = {GRIPPER_OPEN_ANGLE};
+static uint32_t command_time;
+
+void Servo_SetAngle(uint8_t idx, uint8_t angle)
+{
+    if (idx != SERVO1_IDX ||
+        (angle != GRIPPER_OPEN_ANGLE && angle != GRIPPER_CLOSE_ANGLE))
+        return;
+    servo_target[0] = angle;
+    PwmServo_Set_Angle(0, angle);
+    servo_now[0] = angle; /* Commanded position, no position sensor. */
+    command_time = HAL_GetTick();
+}
 
 void Servo_Init(void)
 {
     PwmServo_Init();
-
-    for (uint8_t i = 0; i < SERVO_NUM; i++)
-    {
-        Servo_SetAngle(i, servo_now[i]);
-    }
-
+    Servo_SetAngle(0, GRIPPER_OPEN_ANGLE);
     HAL_TIM_Base_Start_IT(&htim7);
 }
-
-
-void Servo_SetAngle(uint8_t idx, uint8_t angle)
-{
-    if (idx >= SERVO_NUM)
-        return;
-
-    if (angle > SERVO_MAX_ANGLE)
-        angle = SERVO_MAX_ANGLE;
-
-    PwmServo_Set_Angle(idx, angle);
-}
-
 
 static void gripper_apply(uint8_t close)
 {
     servo_target[0] = close ? GRIPPER_CLOSE_ANGLE : GRIPPER_OPEN_ANGLE;
-
-#if GRIPPER_MIRROR
-    servo_target[1] = (uint8_t)(SERVO_MAX_ANGLE - servo_target[0]);
-#else
-    servo_target[1] = servo_target[0];
-#endif
 }
-
-
 
 static void Gripper_Update(void)
 {
@@ -80,38 +66,22 @@ static void Gripper_Update(void)
 
 void Servo_task(void const *argument)
 {
+    uint8_t close;
     (void)argument;
-
     Servo_Init();
-
     for (;;)
     {
         Gripper_Update();
+        if (servo_target[0] != servo_now[0])
+            Servo_SetAngle(0, servo_target[0]);
 
-        for (uint8_t i = 0; i < SERVO_NUM; i++)
-        {
-            int16_t diff = (int16_t)servo_target[i] - (int16_t)servo_now[i];
-
-            if (diff > SERVO_STEP_DEG)
-                diff = SERVO_STEP_DEG;
-            else if (diff < -SERVO_STEP_DEG)
-                diff = -SERVO_STEP_DEG;
-
-            if (diff != 0)
-            {
-                servo_now[i] = (uint8_t)((int16_t)servo_now[i] + diff);
-                Servo_SetAngle(i, servo_now[i]);
-            }
-        }
-
-        uint8_t close;
+        /* Allow travel time before acknowledging the command. */
         if (Nav_GetGrip(&close) &&
             servo_now[0] == (close ? GRIPPER_CLOSE_ANGLE : GRIPPER_OPEN_ANGLE) &&
-            servo_now[1] == servo_target[1])
+            HAL_GetTick() - command_time >= GRIPPER_SETTLE_MS)
             Nav_SetServoFeedback(close ? NAV_FB_CLOSED : NAV_FB_OPEN);
         else
             Nav_SetServoFeedback(0);
-
         vTaskDelay(SERVO_TASK_TIMEOUT);
     }
 }

@@ -7,19 +7,16 @@
 #define GRIPPER_RC_CHANNEL    1
 #define GRIPPER_RC_THRESHOLD  200
 
-#define GRIPPER_OPEN_ANGLE    90
-#define GRIPPER_CLOSE_ANGLE   30
+#define GRIPPER_OPEN_ANGLE 180
+#define GRIPPER_CLOSE_ANGLE 90
 #define GRIPPER_INVERT        1
-#define GRIPPER_MIRROR        1        
 
-#define SERVO_NUM        2
-#define SERVO_MAX_ANGLE  180
+#define SERVO_NUM 1
+#define GRIPPER_SETTLE_MS 360U
 
 #define SERVO1_IDX       0
-#define SERVO2_IDX       1
 
 #define SERVO_TASK_TIMEOUT   20     
-#define SERVO_STEP_DEG       5      
 
 
 extern volatile uint8_t servo_target[SERVO_NUM];
